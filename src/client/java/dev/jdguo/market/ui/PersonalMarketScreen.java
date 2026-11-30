@@ -19,7 +19,7 @@ public final class PersonalMarketScreen extends Screen {
     private ButtonWidget buyButton;
     private String tender="note";
     private JsonObject quote=new JsonObject();
-    private int page,ticks,timeout;
+    private int page,ticks,timeout,compactTab;
     private TextFieldWidget quantityField,searchField;
     private MarketLayout.Layout layout;
     public PersonalMarketScreen(Screen back){super(Text.literal("个人币现货交易"));this.back=back;}
@@ -70,14 +70,26 @@ public final class PersonalMarketScreen extends Screen {
     private String central(){String n=text(data,"centralName");return n.isBlank()?"央行券":n;}
     private void request(String action){if(pending)return;if(MarketUiClient.action(action)){pending=true;timeout=100;rebuild();}else notice="未连接市场服务。";}
     @Override protected void init(){
-        layout=MarketLayout.at(width,height);quantityField=null;searchField=null;
+        layout=MarketLayout.spot(width,height);quantityField=null;searchField=null;buyButton=null;
         button("商品 / 领地",8,6,112,()->{if(client!=null)client.setScreen(back);});button("刷新",width-116,6,50,()->{invalidate();request("notes");});button("关闭",width-62,6,54,this::close);
-        if(!MarketLayout.supported(width,height))return;
-        var l=layout.listings();searchField=field(l.x()+5,l.y()+24,l.width()-10,filter,"按名称搜索",64);
+        if(!MarketLayout.supportsSpot(width,height))return;
+        if(layout.compact()){
+            var tabs=new String[]{"目录","行情与库存","报价与确认"};
+            int w=(width-18)/3;
+            for(int i=0;i<tabs.length;i++){
+                int index=i;
+                button((compactTab==i?"› ":"")+tabs[i],6+i*w,31,w-3,()->{compactTab=index;rebuild();});
+            }
+        }
+        var l=layout.listings();
+        if(visible(0)){
+        searchField=field(l.x()+5,l.y()+24,l.width()-10,filter,"按名称搜索",64);
         button("搜索",l.x()+5,l.y()+47,l.width()-10,()->{capture();page=0;rebuild();});
         var rows=rows();int capacity=Math.max(1,(l.height()-105)/24);page=Math.min(page,Math.max(0,(rows.size()-1)/capacity));
-        for(int i=0;i<capacity&&page*capacity+i<rows.size();i++){var row=rows.get(page*capacity+i);button((selected.equals(text(row,"id"))?"› ":"")+text(row,"name"),l.x()+5,l.y()+72+i*24,l.width()-10,()->{selected=text(row,"id");invalidate();if(tender.equals("personal:"+selected))tender="note";quantity="1";if(quantityField!=null)quantityField.setText(quantity);rebuild();});}
+        for(int i=0;i<capacity&&page*capacity+i<rows.size();i++){var row=rows.get(page*capacity+i);button((selected.equals(text(row,"id"))?"› ":"")+text(row,"name"),l.x()+5,l.y()+72+i*24,l.width()-10,()->{selected=text(row,"id");invalidate();if(tender.equals("personal:"+selected))tender="note";quantity="1";if(quantityField!=null)quantityField.setText(quantity);if(layout.compact())compactTab=1;rebuild();});}
         button("‹",l.x()+5,l.y()+l.height()-24,30,()->{page=Math.max(0,page-1);rebuild();});button("›",l.x()+l.width()-35,l.y()+l.height()-24,30,()->{page++;rebuild();});
+        }
+        if(!visible(2))return;
         var o=layout.order();quantityField=field(o.x()+60,o.y()+24,Math.max(80,o.width()-122),quantity,"买入整数数量",64);
         quantityField.setChangedListener(v->{quantity=v;invalidate();});quantityField.setEditable(!pending);
         var row=selected();
@@ -112,22 +124,37 @@ public final class PersonalMarketScreen extends Screen {
     private void panel(DrawContext c,MarketLayout.Box b,String title){c.fill(b.x(),b.y(),b.x()+b.width(),b.y()+b.height(),0xff151b25);line(c,title,b.x()+5,b.y()+7,b.width()-10,0xffdde8f2);}
     @Override public void render(DrawContext c,int mx,int my,float delta){
         renderBackground(c);c.fill(0,0,width,height,0xff0c1017);
-        if(!MarketLayout.supported(width,height)){line(c,"请降低 GUI 缩放，至少需要 480×300。",8,42,width-16,0xffffc66d);super.render(c,mx,my,delta);return;}
-        var l=layout.listings();panel(c,l,"个人币目录");var r=selected();var d=layout.details();panel(c,d,r==null?"请选择个人币":text(r,"name"));
+        if(!MarketLayout.supportsSpot(width,height)){line(c,"请降低 GUI 缩放，至少需要 320×220。",8,42,width-16,0xffffc66d);super.render(c,mx,my,delta);return;}
+        var l=layout.listings();if(visible(0))panel(c,l,"个人币目录");var r=selected();var d=layout.details();
+        if(visible(1)){panel(c,d,r==null?"请选择个人币":text(r,"name"));
         line(c,"持有: "+text(r,"held"),d.x()+6,d.y()+26,d.width()-12,0xff99abbc);
         line(c,"参考单价: "+(text(r,"price").isBlank()?"暂无牌价":text(r,"price")),d.x()+6,d.y()+41,d.width()-12,0xff19cc9e);
         line(c,"计价: "+central(),d.x()+6,d.y()+56,d.width()-12,0xff99abbc);
         line(c,Boolean.parseBoolean(text(r,"tradable"))?"按实际准备金报价":"交易暂停 / 暂无有效报价",d.x()+6,d.y()+71,d.width()-12,0xffffc66d);
-        var b=layout.book();panel(c,b,"真实待售数量");
+        var b=layout.compact()?new MarketLayout.Box(d.x(),d.y()+84,d.width(),d.height()-84):layout.book();panel(c,b,"真实待售数量");
         line(c,"发行者: "+text(r,"issuerOffer"),b.x()+6,b.y()+26,b.width()-12,0xff99abbc);
         line(c,"可买最大单笔: "+text(r,"available"),b.x()+6,b.y()+41,b.width()-12,0xff19cc9e);
-        line(c,"我的挂单: "+text(r,"offered"),b.x()+6,b.y()+56,b.width()-12,0xff99abbc);
-        line(c,"不合并多个卖家",b.x()+6,b.y()+71,b.width()-12,0xff99abbc);
-        var o=layout.order();panel(c,o,"买入 · "+central()+"余额 "+text(data,"balance"));line(c,"数量",o.x()+6,o.y()+29,50,0xffdde8f2);
+        if(!layout.compact()){
+            line(c,"我的挂单: "+text(r,"offered"),b.x()+6,b.y()+56,b.width()-12,0xff99abbc);
+            line(c,"不合并多个卖家",b.x()+6,b.y()+71,b.width()-12,0xff99abbc);
+        }
+        }
+        var o=layout.order();if(visible(2)){panel(c,o,"买入 · "+central()+"余额 "+text(data,"balance"));line(c,"数量",o.x()+6,o.y()+29,50,0xffdde8f2);
         line(c,pending?"等待服务器结果，请勿重复提交。":token.isBlank()?(tender.startsWith("personal:")?"个人币支持小数付款，余额保留原币种。":"实物仅扣银行储蓄整件；必要差额退央行券。"):(PaymentDisplay.positive(text(quote,"change"))?"找零 "+text(quote,"change")+" "+central()+" · ":"")+"余额 "+text(quote,"balance")+" "+tenderName(),o.x()+6,o.y()+98,o.width()-12,0xff99abbc);
         line(c,token.isBlank()?"统一结算给卖家央行券，不改变买入币准备金。":"成交汇率: "+displayRate()+" · 兑换费: "+(text(quote,"fee").isBlank()?"待确认":text(quote,"fee")),o.x()+6,o.y()+113,o.width()-12,0xff99abbc);
+        }
         line(c,notice,8,height-15,width-16,0xffffc66d);
         super.render(c,mx,my,delta);
+        if(!notice.isBlank()&&my>=height-22)c.drawOrderedTooltip(textRenderer,textRenderer.wrapLines(Text.literal(notice),Math.max(100,width-40)),mx,my);
+    }
+    private boolean visible(int panel){return !layout.compact()||compactTab==panel;}
+    @Override public boolean mouseScrolled(double x,double y,double amount){
+        if(layout!=null&&visible(0)&&amount!=0){var b=layout.listings();
+            if(x>=b.x()&&x<b.x()+b.width()&&y>=b.y()&&y<b.y()+b.height()){
+                page=Math.max(0,page+(amount>0?-1:1));rebuild();return true;
+            }
+        }
+        return super.mouseScrolled(x,y,amount);
     }
     @Override public void tick(){super.tick();if(pending&&--timeout<=0){pending=false;token="";notice="响应超时，请刷新余额确认结果；不要重复付款。";rebuild();}if(++ticks>=100&&!pending&&token.isBlank()&&(quantityField==null||!quantityField.isFocused())&&(searchField==null||!searchField.isFocused())){ticks=0;MarketUiClient.action("notes");}}
     @Override public boolean shouldPause(){return false;}
